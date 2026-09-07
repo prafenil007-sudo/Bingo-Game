@@ -859,14 +859,10 @@ void openGame() {
                 height: 12,
               ),
 
+            if (!waitingForOpponent)
               TextButton(
-                onPressed:
-                    waitingForOpponent
-                        ? null
-                        : changeMode,
-
-                child:
-                    const Text(
+                onPressed: changeMode,
+                child: const Text(
                   'CHANGE SETUP MODE',
                 ),
               ),

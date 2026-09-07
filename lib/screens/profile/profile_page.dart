@@ -93,7 +93,6 @@ class _ProfilePageState extends State<ProfilePage> {
   );
 }
 
-
   Future<void> loadProfile() async {
     // Local profile data
     final savedName =
@@ -242,16 +241,15 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
       ),
 
-      body: loading
-          ? const Center(
-              child: CircularProgressIndicator(
-                color: purpleColor,
-              ),
-            )
-          : Padding(
-              padding:
-                  const EdgeInsets.all(25),
-              child: Column(
+        body: loading
+            ? const Center(
+                child: CircularProgressIndicator(
+                  color: purpleColor,
+                ),
+              )
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(25),
+                child: Column(
                 children: [
                   const SizedBox(height: 30),
 
