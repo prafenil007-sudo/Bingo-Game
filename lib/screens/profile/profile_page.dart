@@ -1,24 +1,27 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/material.dart';
 
 import '../../core/app_colors.dart';
-import '../../core/app_settings.dart';
 import '../../services/player_profile.dart';
 
 import 'edit_profile_page.dart';
 
 class ProfilePage extends StatefulWidget {
-  const ProfilePage({super.key});
+  const ProfilePage({
+    super.key,
+  });
 
   @override
   State<ProfilePage> createState() =>
       _ProfilePageState();
 }
 
-class _ProfilePageState extends State<ProfilePage> {
- String name = 'Player';
+class _ProfilePageState
+    extends State<ProfilePage> {
+  String name = 'Player';
   int age = 0;
   String gender = '';
 
@@ -28,193 +31,271 @@ class _ProfilePageState extends State<ProfilePage> {
 
   bool loading = true;
 
+  StreamSubscription<User?>?
+      authSubscription;
+
   StreamSubscription<DatabaseEvent>?
-    statsSubscription;
+      statsSubscription;
+
+  // ============================================================
+  // INITIALIZE
+  // ============================================================
 
   @override
   void initState() {
     super.initState();
 
     loadProfile();
-    listenToStats();
+    listenToFirebaseStats();
   }
 
-  void listenToStats() {
-  final user =
-      FirebaseAuth.instance.currentUser;
+  // ============================================================
+  // CLEAN UP
+  // ============================================================
 
-  if (user == null) {
-    return;
+  @override
+  void dispose() {
+    authSubscription?.cancel();
+    statsSubscription?.cancel();
+
+    super.dispose();
   }
 
-  final statsRef =
-      FirebaseDatabase.instance.ref(
-    'users/${user.uid}/stats',
-  );
+  // ============================================================
+  // FIRST LETTER
+  // ============================================================
 
-  statsSubscription =
-      statsRef.onValue.listen(
-    (event) {
+  String get profileInitial {
+    final cleanName = name.trim();
+
+    if (cleanName.isEmpty) {
+      return '?';
+    }
+
+    return cleanName[0].toUpperCase();
+  }
+
+  // ============================================================
+  // WIN RATE
+  // ============================================================
+
+  double get winRate {
+    if (gamesPlayed == 0) {
+      return 0;
+    }
+
+    return wins / gamesPlayed;
+  }
+
+  String get winRateText {
+    if (gamesPlayed == 0) {
+      return '0%';
+    }
+
+    return '${(winRate * 100).toStringAsFixed(0)}%';
+  }
+
+  // ============================================================
+  // LOAD LOCAL PROFILE
+  // ============================================================
+
+  Future<void> loadProfile() async {
+    try {
+      final savedName =
+          await PlayerProfile.getName();
+
+      final savedAge =
+          await PlayerProfile.getAge();
+
+      final savedGender =
+          await PlayerProfile.getGender();
+
       if (!mounted) {
         return;
       }
 
-      final value =
-          event.snapshot.value;
+      setState(() {
+        name = savedName;
+        age = savedAge;
+        gender = savedGender;
 
-      if (value is! Map) {
-        setState(() {
-          gamesPlayed = 0;
-          wins = 0;
-          losses = 0;
-        });
+        loading = false;
+      });
+    } catch (e) {
+      debugPrint(
+        'PROFILE LOAD ERROR: $e',
+      );
 
+      if (!mounted) {
         return;
       }
 
       setState(() {
-        gamesPlayed =
-            (value['gamesPlayed']
-                        as num?)
-                    ?.toInt() ??
-                0;
-
-        wins =
-            (value['wins'] as num?)
-                    ?.toInt() ??
-                0;
-
-        losses =
-            (value['losses'] as num?)
-                    ?.toInt() ??
-                0;
+        loading = false;
       });
-    },
-  );
-}
-
-  Future<void> loadProfile() async {
-    // Local profile data
-    final savedName =
-        await PlayerProfile.getName();
-
-    final savedAge =
-        await PlayerProfile.getAge();
-
-    final savedGender =
-        await PlayerProfile.getGender();
-
-    int firebaseGames = 0;
-    int firebaseWins = 0;
-    int firebaseLosses = 0;
-
-    try {
-      final user =
-          FirebaseAuth.instance.currentUser;
-
-      if (user != null) {
-        final snapshot =
-            await FirebaseDatabase.instance
-                .ref('users/${user.uid}')
-                .get();
-
-        if (snapshot.exists) {
-          final data =
-              Map<String, dynamic>.from(
-            snapshot.value as Map,
-          );
-
-          final rawStats = data['stats'];
-
-          if (rawStats is Map) {
-            firebaseGames =
-                (rawStats['gamesPlayed']
-                            as num?)
-                        ?.toInt() ??
-                    0;
-
-            firebaseWins =
-                (rawStats['wins'] as num?)
-                        ?.toInt() ??
-                    0;
-
-            firebaseLosses =
-                (rawStats['losses'] as num?)
-                        ?.toInt() ??
-                    0;
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint(
-        'PROFILE FIREBASE LOAD ERROR: $e',
-      );
     }
-
-    if (!mounted) return;
-
-    setState(() {
-      name = savedName;
-      age = savedAge;
-      gender = savedGender;
-
-      gamesPlayed = firebaseGames;
-      wins = firebaseWins;
-      losses = firebaseLosses;
-
-      loading = false;
-    });
   }
+
+  // ============================================================
+  // LIVE FIREBASE STATS
+  // ============================================================
+
+  void listenToFirebaseStats() {
+    authSubscription =
+        FirebaseAuth.instance
+            .authStateChanges()
+            .listen(
+      (user) {
+        statsSubscription?.cancel();
+        statsSubscription = null;
+
+        if (user == null) {
+          return;
+        }
+
+        final statsRef =
+            FirebaseDatabase.instance.ref(
+          'users/${user.uid}/stats',
+        );
+
+        statsSubscription =
+            statsRef.onValue.listen(
+          (event) {
+            if (!mounted) {
+              return;
+            }
+
+            final value =
+                event.snapshot.value;
+
+            if (value is! Map) {
+              setState(() {
+                gamesPlayed = 0;
+                wins = 0;
+                losses = 0;
+              });
+
+              return;
+            }
+
+            setState(() {
+              gamesPlayed =
+                  (value['gamesPlayed']
+                              as num?)
+                          ?.toInt() ??
+                      0;
+
+              wins =
+                  (value['wins']
+                              as num?)
+                          ?.toInt() ??
+                      0;
+
+              losses =
+                  (value['losses']
+                              as num?)
+                          ?.toInt() ??
+                      0;
+            });
+          },
+          onError: (error) {
+            debugPrint(
+              'PROFILE STATS ERROR: '
+              '$error',
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // EDIT PROFILE
+  // ============================================================
 
   Future<void> openEditProfile() async {
     final changed =
         await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => EditProfilePage(
+        builder: (_) =>
+            EditProfilePage(
           currentName: name,
           currentAge: age,
         ),
       ),
     );
 
-    if (changed == true && mounted) {
+    if (changed == true &&
+        mounted) {
       await loadProfile();
     }
   }
 
-    Widget buildStatCard({
+  // ============================================================
+  // STAT CARD
+  // ============================================================
+
+  Widget buildStatCard({
+    required IconData icon,
     required String title,
     required String value,
   }) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          vertical: 16,
+        padding:
+            const EdgeInsets.symmetric(
+          vertical: 18,
           horizontal: 8,
         ),
         decoration: BoxDecoration(
           color: cardColor,
           borderRadius:
-              BorderRadius.circular(16),
+              BorderRadius.circular(18),
+          border: Border.all(
+            color: Colors.white
+                .withValues(
+              alpha: 0.06,
+            ),
+          ),
         ),
         child: Column(
           children: [
+            Icon(
+              icon,
+              color: purpleColor,
+              size: 23,
+            ),
+
+            const SizedBox(
+              height: 9,
+            ),
+
             Text(
               value,
-              style: const TextStyle(
-                color: purpleColor,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
+              style:
+                  const TextStyle(
+                color: Colors.white,
+                fontSize: 23,
+                fontWeight:
+                    FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 5),
+
+            const SizedBox(
+              height: 5,
+            ),
+
             Text(
               title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
+              textAlign:
+                  TextAlign.center,
+              style:
+                  const TextStyle(
                 color: Colors.grey,
                 fontSize: 12,
+                fontWeight:
+                    FontWeight.w500,
               ),
             ),
           ],
@@ -223,178 +304,583 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  // ============================================================
+  // BUILD
+  // ============================================================
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(
+    BuildContext context,
+  ) {
     return Scaffold(
-      backgroundColor: backgroundColor,
+      backgroundColor:
+          backgroundColor,
 
       appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: backgroundColor,
+        automaticallyImplyLeading:
+            false,
+        backgroundColor:
+            backgroundColor,
+        elevation: 0,
         centerTitle: true,
+
         title: const Text(
           'PROFILE',
           style: TextStyle(
             color: purpleColor,
-            fontWeight: FontWeight.bold,
+            fontSize: 22,
+            fontWeight:
+                FontWeight.w900,
+            letterSpacing: 1.2,
           ),
         ),
       ),
 
-        body: loading
-            ? const Center(
-                child: CircularProgressIndicator(
-                  color: purpleColor,
+      body: loading
+          ? const Center(
+              child:
+                  CircularProgressIndicator(
+                color: purpleColor,
+              ),
+            )
+          : SafeArea(
+              top: false,
+              child:
+                  SingleChildScrollView(
+                physics:
+                    const BouncingScrollPhysics(),
+                padding:
+                    const EdgeInsets.fromLTRB(
+                  22,
+                  15,
+                  22,
+                  35,
                 ),
-              )
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(25),
                 child: Column(
-                children: [
-                  const SizedBox(height: 30),
+                  children: [
+                    // ==========================================
+                    // PROFILE HEADER
+                    // ==========================================
 
-                  const CircleAvatar(
-                    radius: 55,
-                    backgroundColor:
-                        purpleColor,
-                    child: Icon(
-                      Icons.person_rounded,
-                      size: 65,
-                      color: Colors.white,
+                    Container(
+                      width:
+                          double.infinity,
+                      padding:
+                          const EdgeInsets
+                              .fromLTRB(
+                        20,
+                        28,
+                        20,
+                        26,
+                      ),
+                      decoration:
+                          BoxDecoration(
+                        color:
+                            cardColor,
+                        borderRadius:
+                            BorderRadius
+                                .circular(
+                          25,
+                        ),
+                        border:
+                            Border.all(
+                          color:
+                              purpleColor
+                                  .withValues(
+                            alpha:
+                                0.18,
+                          ),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          // ------------------------------
+                          // INITIAL AVATAR
+                          // ------------------------------
+
+                          Container(
+                            width: 112,
+                            height: 112,
+                            decoration:
+                                BoxDecoration(
+                              shape:
+                                  BoxShape
+                                      .circle,
+                              gradient:
+                                  LinearGradient(
+                                begin:
+                                    Alignment
+                                        .topLeft,
+                                end:
+                                    Alignment
+                                        .bottomRight,
+                                colors: [
+                                  purpleColor,
+                                  purpleColor
+                                      .withValues(
+                                    alpha:
+                                        0.70,
+                                  ),
+                                ],
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color:
+                                      purpleColor
+                                          .withValues(
+                                    alpha:
+                                        0.30,
+                                  ),
+                                  blurRadius:
+                                      24,
+                                  spreadRadius:
+                                      2,
+                                ),
+                              ],
+                            ),
+                            child: Center(
+                              child: Text(
+                                profileInitial,
+                                style:
+                                    const TextStyle(
+                                  color:
+                                      Colors
+                                          .white,
+                                  fontSize:
+                                      46,
+                                  fontWeight:
+                                      FontWeight
+                                          .w900,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          const SizedBox(
+                            height: 22,
+                          ),
+
+                          // ------------------------------
+                          // NAME
+                          // ------------------------------
+
+                          Text(
+                            name,
+                            textAlign:
+                                TextAlign
+                                    .center,
+                            style:
+                                const TextStyle(
+                              color:
+                                  Colors
+                                      .white,
+                              fontSize:
+                                  27,
+                              fontWeight:
+                                  FontWeight
+                                      .bold,
+                            ),
+                          ),
+
+                          const SizedBox(
+                            height: 14,
+                          ),
+
+                          // ------------------------------
+                          // AGE + GENDER
+                          // ------------------------------
+
+                          Wrap(
+                            alignment:
+                                WrapAlignment
+                                    .center,
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              buildInfoChip(
+                                icon:
+                                    Icons
+                                        .cake_outlined,
+                                text:
+                                    'Age $age',
+                              ),
+                              buildInfoChip(
+                                icon:
+                                    Icons
+                                        .person_outline_rounded,
+                                text:
+                                    gender
+                                            .isEmpty
+                                        ? 'Gender'
+                                        : gender,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
 
-                  const SizedBox(height: 25),
-
-                  Text(
-                    name,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 28,
-                      fontWeight:
-                          FontWeight.bold,
+                    const SizedBox(
+                      height: 24,
                     ),
-                  ),
 
-                  const SizedBox(height: 8),
+                    // ==========================================
+                    // STATS TITLE
+                    // ==========================================
 
-                  Text(
-                    'Age: $age',
-                    style: const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 16,
+                    const Align(
+                      alignment:
+                          Alignment
+                              .centerLeft,
+                      child: Text(
+                        'MATCH STATS',
+                        style:
+                            TextStyle(
+                          color:
+                              Colors
+                                  .grey,
+                          fontSize:
+                              12,
+                          fontWeight:
+                              FontWeight
+                                  .bold,
+                          letterSpacing:
+                              1.8,
+                        ),
+                      ),
                     ),
-                  ),
-                  
-                  const SizedBox(height: 8),
 
-                  Text(
-                    'Gender: $gender',
-                    style: const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 16,
+                    const SizedBox(
+                      height: 12,
                     ),
-                  ),
-                  const SizedBox(height: 40),
 
+                    // ==========================================
+                    // GAMES / WINS / LOSSES
+                    // ==========================================
 
                     Row(
-                  children: [
-                    buildStatCard(
-                      title: 'Games',
-                      value: '$gamesPlayed',
+                      children: [
+                        buildStatCard(
+                          icon:
+                              Icons
+                                  .sports_esports_rounded,
+                          title:
+                              'Games',
+                          value:
+                              '$gamesPlayed',
+                        ),
+
+                        const SizedBox(
+                          width: 10,
+                        ),
+
+                        buildStatCard(
+                          icon:
+                              Icons
+                                  .emoji_events_rounded,
+                          title:
+                              'Wins',
+                          value:
+                              '$wins',
+                        ),
+
+                        const SizedBox(
+                          width: 10,
+                        ),
+
+                        buildStatCard(
+                          icon:
+                              Icons
+                                  .close_rounded,
+                          title:
+                              'Losses',
+                          value:
+                              '$losses',
+                        ),
+                      ],
                     ),
 
-                    const SizedBox(width: 10),
-
-                    buildStatCard(
-                      title: 'Wins',
-                      value: '$wins',
+                    const SizedBox(
+                      height: 16,
                     ),
 
-                    const SizedBox(width: 10),
+                    // ==========================================
+                    // WIN RATE
+                    // ==========================================
 
-                    buildStatCard(
-                      title: 'Losses',
-                      value: '$losses',
+                    Container(
+                      width:
+                          double.infinity,
+                      padding:
+                          const EdgeInsets
+                              .all(
+                        18,
+                      ),
+                      decoration:
+                          BoxDecoration(
+                        color:
+                            cardColor,
+                        borderRadius:
+                            BorderRadius
+                                .circular(
+                          18,
+                        ),
+                        border:
+                            Border.all(
+                          color:
+                              Colors
+                                  .white
+                                  .withValues(
+                            alpha:
+                                0.06,
+                          ),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width:
+                                    42,
+                                height:
+                                    42,
+                                decoration:
+                                    BoxDecoration(
+                                  color:
+                                      purpleColor
+                                          .withValues(
+                                    alpha:
+                                        0.12,
+                                  ),
+                                  borderRadius:
+                                      BorderRadius
+                                          .circular(
+                                    12,
+                                  ),
+                                ),
+                                child:
+                                    const Icon(
+                                  Icons
+                                      .trending_up_rounded,
+                                  color:
+                                      purpleColor,
+                                ),
+                              ),
+
+                              const SizedBox(
+                                width:
+                                    13,
+                              ),
+
+                              const Expanded(
+                                child:
+                                    Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment
+                                          .start,
+                                  children: [
+                                    Text(
+                                      'Win Rate',
+                                      style:
+                                          TextStyle(
+                                        color:
+                                            Colors.white,
+                                        fontSize:
+                                            16,
+                                        fontWeight:
+                                            FontWeight.bold,
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      height:
+                                          2,
+                                    ),
+                                    Text(
+                                      'Your overall match performance',
+                                      style:
+                                          TextStyle(
+                                        color:
+                                            Colors.grey,
+                                        fontSize:
+                                            12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                              Text(
+                                winRateText,
+                                style:
+                                    const TextStyle(
+                                  color:
+                                      purpleColor,
+                                  fontSize:
+                                      23,
+                                  fontWeight:
+                                      FontWeight
+                                          .w900,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(
+                            height: 17,
+                          ),
+
+                          ClipRRect(
+                            borderRadius:
+                                BorderRadius
+                                    .circular(
+                              20,
+                            ),
+                            child:
+                                LinearProgressIndicator(
+                              value:
+                                  winRate
+                                      .clamp(
+                                0.0,
+                                1.0,
+                              ),
+                              minHeight:
+                                  8,
+                              backgroundColor:
+                                  Colors
+                                      .white
+                                      .withValues(
+                                alpha:
+                                    0.08,
+                              ),
+                              color:
+                                  purpleColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(
+                      height: 24,
+                    ),
+
+                    // ==========================================
+                    // EDIT PROFILE BUTTON
+                    // ==========================================
+
+                    SizedBox(
+                      width:
+                          double.infinity,
+                      height: 56,
+                      child:
+                          ElevatedButton
+                              .icon(
+                        onPressed:
+                            openEditProfile,
+                        icon:
+                            const Icon(
+                          Icons
+                              .edit_rounded,
+                        ),
+                        label:
+                            const Text(
+                          'EDIT PROFILE',
+                          style:
+                              TextStyle(
+                            fontSize:
+                                15,
+                            fontWeight:
+                                FontWeight
+                                    .bold,
+                            letterSpacing:
+                                0.5,
+                          ),
+                        ),
+                        style:
+                            ElevatedButton
+                                .styleFrom(
+                          backgroundColor:
+                              purpleColor,
+                          foregroundColor:
+                              Colors
+                                  .white,
+                          elevation: 0,
+                          shape:
+                              RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius
+                                    .circular(
+                              16,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(
+                      height: 10,
                     ),
                   ],
                 ),
-
-                const SizedBox(height: 18),
-
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius:
-                        BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Win Rate',
-                        style: TextStyle(
-                          color: Colors.grey,
-                          fontSize: 15,
-                        ),
-                      ),
-
-                      Text(
-                        gamesPlayed == 0
-                            ? '0%'
-                            : '${((wins / gamesPlayed) * 100).toStringAsFixed(0)}%',
-                        style: const TextStyle(
-                          color: purpleColor,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 30),
-
-                  SizedBox(
-                    width: double.infinity,
-                    height: 58,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        playTouchSound();
-                        openEditProfile();
-                      },
-                      icon: const Icon(
-                        Icons.edit_outlined,
-                      ),
-                      label: const Text(
-                        'EDIT PROFILE',
-                        style: TextStyle(
-                          fontWeight:
-                              FontWeight.bold,
-                        ),
-                      ),
-                      style:
-                          ElevatedButton.styleFrom(
-                        backgroundColor:
-                            purpleColor,
-                        foregroundColor:
-                            Colors.white,
-                        shape:
-                            RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius
-                                  .circular(18),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
+    );
+  }
+
+  // ============================================================
+  // INFO CHIP
+  // ============================================================
+
+  Widget buildInfoChip({
+    required IconData icon,
+    required String text,
+  }) {
+    return Container(
+      padding:
+          const EdgeInsets.symmetric(
+        horizontal: 13,
+        vertical: 8,
+      ),
+      decoration: BoxDecoration(
+        color:
+            Colors.white.withValues(
+          alpha: 0.05,
+        ),
+        borderRadius:
+            BorderRadius.circular(30),
+        border: Border.all(
+          color:
+              Colors.white.withValues(
+            alpha: 0.07,
+          ),
+        ),
+      ),
+      child: Row(
+        mainAxisSize:
+            MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 17,
+            color: purpleColor,
+          ),
+          const SizedBox(
+            width: 6,
+          ),
+          Text(
+            text,
+            style:
+                const TextStyle(
+              color:
+                  Colors.white70,
+              fontSize: 13,
+              fontWeight:
+                  FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:async';
+import 'board_setup_page.dart';
 
 import 'package:confetti/confetti.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -15,6 +17,8 @@ import '../../services/room_service.dart';
 
 import '../../widgets/leave_match_dialog.dart';
 import '../../widgets/line_score.dart';
+
+
 
 class MultiplayerGamePage
     extends StatefulWidget {
@@ -34,12 +38,15 @@ class _MultiplayerGamePageState
     extends State<MultiplayerGamePage> {
   bool winnerDialogShown = false;
   bool checkingWinner = false;
+
+  bool navigatingToSetup = false;
   
   int _lastMyLines = 0;
 
   int _currentRound = 0;
   
   late ConfettiController _confettiController;
+  
 
     @override
 void initState() {
@@ -68,6 +75,35 @@ final Set<int> _calledNumbersCache = {};
       FirebaseDatabase.instance.ref(
         'rooms/${widget.session.roomCode}',
       );
+
+      void openBoardSetup() {
+  if (navigatingToSetup) {
+    return;
+  }
+
+  navigatingToSetup = true;
+
+  WidgetsBinding.instance
+      .addPostFrameCallback(
+    (_) {
+      if (!mounted) {
+        return;
+      }
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              BoardSetupPage(
+            session: widget.session,
+            size: widget.session.size,
+          ),
+        ),
+      );
+    },
+  );
+}
+
   Future<void> callNumber(
     int number,
   ) async {
@@ -649,6 +685,23 @@ void showWinnerDialog(
                 .data!.snapshot.value,
           );
 
+          final status =
+          room['status']?.toString();
+
+// ===============================================
+// REMATCH -> BOARD SETUP
+// ===============================================
+
+if (status == 'setup') {
+  openBoardSetup();
+
+  return const Center(
+    child: CircularProgressIndicator(
+      color: purpleColor,
+    ),
+  );
+}
+
             // =======================================================
             // REMATCH / NEW ROUND DETECTION
             // =======================================================
@@ -799,6 +852,10 @@ void showWinnerDialog(
                       as num?)
                   ?.toInt() ??
                   0;
+          final turnStartedAt =
+             (room['turnStartedAt']
+               as num?)
+               ?.toInt();        
 
           final myTurn =
               currentTurn ==
@@ -882,31 +939,44 @@ void showWinnerDialog(
                 ),
                 child: Column(
                   children: [
-                  Text(
-                    myTurn
-                        ? '$myName\'S TURN'
-                        : '$friendName\'S TURN',
-                      style: TextStyle(
-                        color: myTurn
-                            ? greenColor
-                            : purpleColor,
-                        fontSize: 20,
-                        fontWeight:
-                            FontWeight.bold,
-                      ),
-                    ),
+                Text(
+                  myTurn
+                      ? '$myName\'S TURN'
+                      : '$friendName\'S TURN',
+                  style: TextStyle(
+                    color: myTurn
+                        ? greenColor
+                        : purpleColor,
+                    fontSize: 20,
+                    fontWeight:
+                        FontWeight.bold,
+                  ),
+                ),
 
-                    const SizedBox(height: 7),
+                const SizedBox(
+                  height: 12,
+                ),
 
-                    Text(
-                    myTurn
-                        ? 'Choose one uncalled number'
-                        : 'Waiting for $friendName...',
-                      style:
-                          const TextStyle(
-                        color: Colors.grey,
-                      ),
-                    ),
+                _TurnCountdown(
+                  session: widget.session,
+                  currentTurn: currentTurn,
+                  turnStartedAt:
+                      turnStartedAt,
+                  myTurn: myTurn,
+                ),
+
+                const SizedBox(
+                  height: 10,
+                ),
+
+                Text(
+                  myTurn
+                      ? 'Choose one uncalled number'
+                      : 'Waiting for $friendName...',
+                  style: const TextStyle(
+                    color: Colors.grey,
+                  ),
+                ),
 
                     if (lastCalled != 0) ...[
                       const SizedBox(
@@ -1099,6 +1169,306 @@ void showWinnerDialog(
             ],
           );
         },
+      ),
+    );
+  }
+}
+class _TurnCountdown
+    extends StatefulWidget {
+  final RoomSession session;
+  final String? currentTurn;
+  final int? turnStartedAt;
+  final bool myTurn;
+
+  const _TurnCountdown({
+    required this.session,
+    required this.currentTurn,
+    required this.turnStartedAt,
+    required this.myTurn,
+  });
+
+  @override
+  State<_TurnCountdown> createState() =>
+      _TurnCountdownState();
+}
+
+class _TurnCountdownState
+    extends State<_TurnCountdown> {
+  static const int turnDuration = 60;
+
+  Timer? timer;
+
+  int secondsLeft = turnDuration;
+
+  bool autoCalling = false;
+
+  int? handledTurnStartedAt;
+
+  StreamSubscription<DatabaseEvent>?
+    serverTimeSubscription;
+
+int serverTimeOffset = 0;
+
+bool serverTimeReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    listenToServerTime();
+
+    timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) {
+        updateCountdown();
+      },
+    );
+  }
+
+  void listenToServerTime() {
+  final offsetRef =
+      FirebaseDatabase.instance.ref(
+    '.info/serverTimeOffset',
+  );
+
+  serverTimeSubscription =
+      offsetRef.onValue.listen(
+    (event) {
+      final value =
+          event.snapshot.value;
+
+      final offset =
+          (value as num?)
+                  ?.toInt() ??
+              0;
+
+      serverTimeOffset = offset;
+      serverTimeReady = true;
+
+      updateCountdown();
+    },
+    onError: (error) {
+      debugPrint(
+        'SERVER TIME ERROR: $error',
+      );
+    },
+  );
+}
+
+
+  @override
+  void didUpdateWidget(
+    covariant _TurnCountdown oldWidget,
+  ) {
+    super.didUpdateWidget(
+      oldWidget,
+    );
+
+    if (oldWidget.turnStartedAt !=
+            widget.turnStartedAt ||
+        oldWidget.currentTurn !=
+            widget.currentTurn) {
+      handledTurnStartedAt = null;
+      autoCalling = false;
+
+      updateCountdown();
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+
+    serverTimeSubscription?.cancel();
+
+    super.dispose();
+  }
+
+  void updateCountdown() {
+    final startedAt =
+        widget.turnStartedAt;
+
+    final currentTurn =
+        widget.currentTurn;
+
+    if (startedAt == null ||
+        currentTurn == null ||
+        currentTurn.isEmpty) {
+      if (mounted &&
+          secondsLeft !=
+              turnDuration) {
+        setState(() {
+          secondsLeft =
+              turnDuration;
+        });
+      }
+
+      return;
+    }
+
+   if (!serverTimeReady) {
+  return;
+}
+
+      final localNow =
+          DateTime.now()
+              .millisecondsSinceEpoch;
+
+      final now =
+          localNow + serverTimeOffset;
+
+    final elapsedMilliseconds =
+        now - startedAt;
+
+    final elapsedSeconds =
+        elapsedMilliseconds <= 0
+            ? 0
+            : elapsedMilliseconds ~/
+                1000;
+
+    int remaining =
+        turnDuration -
+            elapsedSeconds;
+
+    if (remaining < 0) {
+      remaining = 0;
+    }
+
+    if (remaining >
+        turnDuration) {
+      remaining =
+          turnDuration;
+    }
+
+    if (mounted &&
+        remaining != secondsLeft) {
+      setState(() {
+        secondsLeft = remaining;
+      });
+    }
+
+    if (remaining == 0) {
+      handleTimeout(
+        currentTurn:
+            currentTurn,
+        turnStartedAt:
+            startedAt,
+      );
+    }
+  }
+
+  Future<void> handleTimeout({
+    required String currentTurn,
+    required int turnStartedAt,
+  }) async {
+    if (autoCalling) {
+      return;
+    }
+
+    if (handledTurnStartedAt ==
+        turnStartedAt) {
+      return;
+    }
+
+    autoCalling = true;
+
+    handledTurnStartedAt =
+        turnStartedAt;
+
+    try {
+      await RoomService.autoCallNumber(
+        session:
+            widget.session,
+        expectedTurn:
+            currentTurn,
+        expectedTurnStartedAt:
+            turnStartedAt,
+      );
+    } catch (e) {
+      debugPrint(
+        'AUTO CALL ERROR: $e',
+      );
+
+      // Allow another attempt if
+      // Firebase/network failed.
+      handledTurnStartedAt =
+          null;
+    } finally {
+      autoCalling = false;
+    }
+  }
+
+  String get timerText {
+    final minutes =
+        secondsLeft ~/ 60;
+
+    final seconds =
+        secondsLeft % 60;
+
+    return '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final warning =
+        secondsLeft <= 10;
+
+    final timerColor =
+        warning
+            ? Colors.redAccent
+            : widget.myTurn
+                ? greenColor
+                : purpleColor;
+
+    return Container(
+      padding:
+          const EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: 9,
+      ),
+      decoration: BoxDecoration(
+        color: timerColor.withValues(
+          alpha: 0.12,
+        ),
+        borderRadius:
+            BorderRadius.circular(
+          13,
+        ),
+        border: Border.all(
+          color: timerColor.withValues(
+            alpha: 0.35,
+          ),
+        ),
+      ),
+      child: Row(
+        mainAxisSize:
+            MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.timer_outlined,
+            color: timerColor,
+            size: 21,
+          ),
+
+          const SizedBox(
+            width: 7,
+          ),
+
+            Text(
+              serverTimeReady
+                  ? timerText
+                  : '--:--',
+            style: TextStyle(
+              color: timerColor,
+              fontSize: 20,
+              fontWeight:
+                  FontWeight.bold,
+            ),
+          ),
+        ],
       ),
     );
   }

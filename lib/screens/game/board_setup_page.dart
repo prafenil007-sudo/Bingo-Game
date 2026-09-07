@@ -118,15 +118,15 @@ void openGame() {
         return;
       }
 
-      Navigator.pushReplacement(
-        context,
+      Navigator.of(context)
+          .pushAndRemoveUntil(
         MaterialPageRoute(
           builder: (_) =>
               MultiplayerGamePage(
-            session:
-                widget.session,
+            session: widget.session,
           ),
         ),
+        (route) => route.isFirst,
       );
     },
   );
@@ -314,24 +314,14 @@ void openGame() {
   // READY
   // =========================
 
-  Future<void> playerReady() async {
-    if (!boardReady ||
-        submitting ||
+    Future<void> playerReady() async {
+    if (submitting ||
         waitingForOpponent) {
       return;
     }
 
-    final completedBoard =
-        board.whereType<int>().toList();
-
-    if (completedBoard.length !=
-        maxNumber) {
-      return;
-    }
-
-    final mode = selectedMode;
-
-    if (mode == null) {
+    if (board.length !=
+        widget.size * widget.size) {
       return;
     }
 
@@ -342,26 +332,23 @@ void openGame() {
     try {
       await RoomService.submitBoard(
         session: widget.session,
-        board: completedBoard,
-        setupMode: mode,
+        board: board.cast<int>(),
+        setupMode:
+            selectedMode ?? 'random',
       );
 
       if (!mounted) {
         return;
       }
 
+      // ONLY THIS PLAYER READY
       setState(() {
-        submitting = false;
         waitingForOpponent = true;
       });
     } catch (e) {
       if (!mounted) {
         return;
       }
-
-      setState(() {
-        submitting = false;
-      });
 
       ScaffoldMessenger.of(context)
           .showSnackBar(
@@ -370,12 +357,18 @@ void openGame() {
             e
                 .toString()
                 .replaceAll(
-                  'Exception: ',
-                  '',
-                ),
+              'Exception: ',
+              '',
+            ),
           ),
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() {
+          submitting = false;
+        });
+      }
     }
   }
   // =========================

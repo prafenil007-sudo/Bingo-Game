@@ -63,7 +63,7 @@ class RoomService {
     );
   }
 
-  // -----------------------------------------------------------
+// -----------------------------------------------------------
 // REQUEST REMATCH
 // -----------------------------------------------------------
 
@@ -72,15 +72,6 @@ static Future<bool> requestRematch(
 ) async {
   final roomRef =
       _rooms.child(session.roomCode);
-
-  // Prepare new boards.
-  // They are only used when BOTH players
-  // have requested a rematch.
-  final newHostBoard =
-      generateBoard(session.size);
-
-  final newGuestBoard =
-      generateBoard(session.size);
 
   final result =
       await roomRef.runTransaction(
@@ -92,7 +83,6 @@ static Future<bool> requestRematch(
         return Transaction.abort();
       }
 
-      // Rematch only after game has finished.
       if (room['status'] != 'finished') {
         return Transaction.abort();
       }
@@ -109,15 +99,13 @@ static Future<bool> requestRematch(
         return Transaction.abort();
       }
 
-      // Make sure this player belongs
-      // to this room.
       if (session.playerId != hostId &&
           session.playerId != guestId) {
         return Transaction.abort();
       }
 
       // ---------------------------------
-      // REMATCH READY PLAYERS
+      // REMATCH REQUESTS
       // ---------------------------------
 
       final ready =
@@ -127,66 +115,70 @@ static Future<bool> requestRematch(
 
       room['rematchReady'] = ready;
 
-      final hostReady =
+      final hostWantsRematch =
           ready[hostId] == true;
 
-      final guestReady =
+      final guestWantsRematch =
           ready[guestId] == true;
 
-      // Only one player pressed REMATCH.
-      // Keep waiting for the other player.
-      if (!hostReady || !guestReady) {
+      // One player is still waiting.
+      if (!hostWantsRematch ||
+          !guestWantsRematch) {
         return Transaction.success(
           room,
         );
       }
 
       // =================================
-      // BOTH PLAYERS WANT A REMATCH
+      // BOTH PLAYERS WANT REMATCH
       // =================================
 
       final players =
-          toMap(room['players']);
+          Map<String, dynamic>.from(
+        toMap(room['players']),
+      );
 
       final hostData =
-          toMap(players[hostId]);
+          Map<String, dynamic>.from(
+        toMap(players[hostId]),
+      );
 
       final guestData =
-          toMap(players[guestId]);
-
-      // Give both players fresh boards.
-      hostData['board'] =
-          newHostBoard;
-
-      guestData['board'] =
-          newGuestBoard;
-
-      players[hostId] =
-          hostData;
-
-      players[guestId] =
-          guestData;
-
-      room['players'] =
-          players;
-
-      // ---------------------------------
-      // RESET OLD MATCH
-      // ---------------------------------
-
-      room.remove(
-        'calledNumbers',
+          Map<String, dynamic>.from(
+        toMap(players[guestId]),
       );
 
-      room.remove(
-        'winnerId',
-      );
+      // Remove old boards.
+      // Players must choose Random/Manual again.
+      hostData.remove('board');
+      hostData.remove('setupMode');
+      hostData['ready'] = false;
 
-      room.remove(
-        'rematchReady',
-      );
+      guestData.remove('board');
+      guestData.remove('setupMode');
+      guestData['ready'] = false;
 
-      // Increase round.
+      players[hostId] = hostData;
+      players[guestId] = guestData;
+
+      room['players'] = players;
+
+      // Reset board-ready states.
+      room['hostReady'] = false;
+      room['guestReady'] = false;
+
+      // Remove previous match information.
+      room.remove('calledNumbers');
+      room.remove('winnerId');
+      room.remove('rematchReady');
+      room.remove('currentTurn');
+      room.remove('turnStartedAt');
+      room.remove('leaveReason');
+      room.remove('leftPlayerId');
+
+      room['lastCalled'] = 0;
+
+      // New round.
       final oldRound =
           (room['round'] as num?)
                   ?.toInt() ??
@@ -195,21 +187,15 @@ static Future<bool> requestRematch(
       room['round'] =
           oldRound + 1;
 
-      room['lastCalled'] = 0;
-
-      // Host starts new round.
-      room['currentTurn'] =
-          hostId;
-
-      // Start rematch immediately.
-      room['status'] =
-          'playing';
+      // IMPORTANT:
+      // Go back to board setup,
+      // NOT directly to playing.
+      room['status'] = 'setup';
 
       return Transaction.success(
         room,
       );
     },
-
     applyLocally: false,
   );
 
@@ -551,6 +537,9 @@ static Future<bool> requestRematch(
 
             room['lastCalled'] = 0;
 
+            room['turnStartedAt'] =
+                ServerValue.timestamp;
+
             // Clean old round data if present.
             room.remove('winnerId');
             room.remove('calledNumbers');
@@ -685,6 +674,9 @@ static Future<bool> requestRematch(
           room['currentTurn'] = hostId;
         }
 
+        room['turnStartedAt'] =
+            ServerValue.timestamp;
+
         return Transaction.success(room);
       },
       applyLocally: false,
@@ -692,6 +684,155 @@ static Future<bool> requestRematch(
 
     return result.committed;
   }
+  
+  // -----------------------------------------------------------
+// AUTO CALL NUMBER AFTER TURN TIMEOUT
+// -----------------------------------------------------------
+
+static Future<bool> autoCallNumber({
+  required RoomSession session,
+  required String expectedTurn,
+  required int expectedTurnStartedAt,
+}) async {
+  final roomRef =
+      _rooms.child(session.roomCode);
+
+  final random = Random();
+
+  final result =
+      await roomRef.runTransaction(
+    (currentValue) {
+      final room =
+          toMap(currentValue);
+
+      if (room.isEmpty) {
+        return Transaction.abort();
+      }
+
+      if (room['status'] != 'playing') {
+        return Transaction.abort();
+      }
+
+      final hostId =
+          room['hostId']?.toString();
+
+      final guestId =
+          room['guestId']?.toString();
+
+      if (hostId == null ||
+          guestId == null ||
+          guestId.isEmpty) {
+        return Transaction.abort();
+      }
+
+      // Only players inside this room
+      // are allowed to trigger timeout.
+      if (session.playerId != hostId &&
+          session.playerId != guestId) {
+        return Transaction.abort();
+      }
+
+      final currentTurn =
+          room['currentTurn']?.toString();
+
+      final turnStartedAt =
+          (room['turnStartedAt'] as num?)
+              ?.toInt();
+
+      // The turn must still be the same turn
+      // that reached 00:00.
+      //
+      // This prevents:
+      // manual tap + automatic tap
+      // happening at the same time.
+      if (currentTurn != expectedTurn ||
+          turnStartedAt !=
+              expectedTurnStartedAt) {
+        return Transaction.abort();
+      }
+
+      final size =
+          (room['size'] as num?)
+                  ?.toInt() ??
+              session.size;
+
+      final maxNumber =
+          size * size;
+
+      final called =
+          toMap(
+        room['calledNumbers'],
+      );
+
+      final availableNumbers =
+          <int>[];
+
+      for (int number = 1;
+          number <= maxNumber;
+          number++) {
+        final key =
+            'n$number';
+
+        if (!called.containsKey(key)) {
+          availableNumbers.add(
+            number,
+          );
+        }
+      }
+
+      // Nothing left to call.
+      if (availableNumbers.isEmpty) {
+        return Transaction.abort();
+      }
+
+      // Choose one unused number randomly.
+      final selectedNumber =
+          availableNumbers[
+        random.nextInt(
+          availableNumbers.length,
+        )
+      ];
+
+      final selectedKey =
+          'n$selectedNumber';
+
+      called[selectedKey] = true;
+
+      room['calledNumbers'] =
+          called;
+
+      room['lastCalled'] =
+          selectedNumber;
+
+      // Change turn.
+      if (currentTurn == hostId) {
+        room['currentTurn'] =
+            guestId;
+      } else {
+        room['currentTurn'] =
+            hostId;
+      }
+
+      // Give next player a fresh
+      // 60-second turn.
+      room['turnStartedAt'] =
+          ServerValue.timestamp;
+
+      return Transaction.success(
+        room,
+      );
+    },
+    applyLocally: false,
+  );
+
+  if (result.committed) {
+    debugPrint(
+      'AUTO NUMBER CALLED ✅',
+    );
+  }
+
+  return result.committed;
+}
 
   // -----------------------------------------------------------
   // SET WINNER
