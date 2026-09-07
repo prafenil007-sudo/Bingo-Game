@@ -404,6 +404,175 @@ static Future<bool> requestRematch(
     );
   }
 
+
+    static Future<void> startBoardSetup(
+      RoomSession session,
+    ) async {
+      final roomRef =
+          _rooms.child(session.roomCode);
+
+      final snapshot =
+          await roomRef.get();
+
+      final room =
+          toMap(snapshot.value);
+
+      final hostId =
+          room['hostId']?.toString();
+
+      final guestId =
+          room['guestId']?.toString();
+
+      if (hostId != session.playerId) {
+        throw Exception(
+          'Only host can start the game',
+        );
+      }
+
+      if (guestId == null ||
+          guestId.isEmpty) {
+        throw Exception(
+          'Wait for Player 2',
+        );
+      }
+
+      await roomRef.update({
+        'status': 'setup',
+        'hostReady': false,
+        'guestReady': false,
+      });
+
+      debugPrint(
+        'BOARD SETUP STARTED ✅',
+      );
+    }
+
+    static Future<void> submitBoard({
+      required RoomSession session,
+      required List<int> board,
+      required String setupMode,
+    }) async {
+      final maxNumber =
+          session.size * session.size;
+
+      if (board.length != maxNumber) {
+        throw Exception(
+          'Board is not complete',
+        );
+      }
+
+      final numbers = board.toSet();
+
+      if (numbers.length != maxNumber) {
+        throw Exception(
+          'Board contains duplicate numbers',
+        );
+      }
+
+      for (int number = 1;
+          number <= maxNumber;
+          number++) {
+        if (!numbers.contains(number)) {
+          throw Exception(
+            'Board contains invalid numbers',
+          );
+        }
+      }
+
+      final roomRef =
+          _rooms.child(session.roomCode);
+
+      final result =
+          await roomRef.runTransaction(
+        (currentValue) {
+          final room =
+              toMap(currentValue);
+
+          if (room.isEmpty) {
+            return Transaction.abort();
+          }
+
+          if (room['status'] != 'setup') {
+            return Transaction.abort();
+          }
+
+          final hostId =
+              room['hostId']?.toString();
+
+          final guestId =
+              room['guestId']?.toString();
+
+          if (session.playerId != hostId &&
+              session.playerId != guestId) {
+            return Transaction.abort();
+          }
+
+          final players =
+              Map<String, dynamic>.from(
+            toMap(room['players']),
+          );
+
+          final playerData =
+              Map<String, dynamic>.from(
+            toMap(
+              players[session.playerId],
+            ),
+          );
+
+          playerData['board'] = board;
+          playerData['setupMode'] =
+              setupMode;
+          playerData['ready'] = true;
+
+          players[session.playerId] =
+              playerData;
+
+          room['players'] = players;
+
+          if (session.playerId ==
+              hostId) {
+            room['hostReady'] = true;
+          } else {
+            room['guestReady'] = true;
+          }
+
+          final hostReady =
+              room['hostReady'] == true;
+
+          final guestReady =
+              room['guestReady'] == true;
+
+          if (hostReady && guestReady) {
+            room['status'] = 'playing';
+
+            // Player 1 starts.
+            room['currentTurn'] =
+                hostId;
+
+            room['lastCalled'] = 0;
+
+            // Clean old round data if present.
+            room.remove('winnerId');
+            room.remove('calledNumbers');
+          }
+
+          return Transaction.success(
+            room,
+          );
+        },
+      );
+
+      if (!result.committed) {
+        throw Exception(
+          'Could not save board. Please try again.',
+        );
+      }
+
+      debugPrint(
+        'PLAYER BOARD SAVED ✅',
+      );
+    }
+    
   // -----------------------------------------------------------
   // START GAME
   // -----------------------------------------------------------

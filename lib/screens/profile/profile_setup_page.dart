@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/player_profile.dart';
 import '../../services/firebase_user_service.dart';
 import '../../widgets/gender_option.dart';
+import '../home/home_page.dart';
 
 class ProfileSetupPage extends StatefulWidget {
   const ProfileSetupPage({super.key});
@@ -72,7 +73,12 @@ class _ProfileSetupPageState extends State<ProfileSetupPage> {
 
     if (!mounted) return;
 
-    Navigator.pop(context);
+      Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const HomePage(),
+      ),
+      (route) => false,
+    );
   }
 
   void showMessage(String message) {

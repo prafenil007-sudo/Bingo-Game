@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -27,11 +28,71 @@ class _ProfilePageState extends State<ProfilePage> {
 
   bool loading = true;
 
+  StreamSubscription<DatabaseEvent>?
+    statsSubscription;
+
   @override
   void initState() {
     super.initState();
+
     loadProfile();
+    listenToStats();
   }
+
+  void listenToStats() {
+  final user =
+      FirebaseAuth.instance.currentUser;
+
+  if (user == null) {
+    return;
+  }
+
+  final statsRef =
+      FirebaseDatabase.instance.ref(
+    'users/${user.uid}/stats',
+  );
+
+  statsSubscription =
+      statsRef.onValue.listen(
+    (event) {
+      if (!mounted) {
+        return;
+      }
+
+      final value =
+          event.snapshot.value;
+
+      if (value is! Map) {
+        setState(() {
+          gamesPlayed = 0;
+          wins = 0;
+          losses = 0;
+        });
+
+        return;
+      }
+
+      setState(() {
+        gamesPlayed =
+            (value['gamesPlayed']
+                        as num?)
+                    ?.toInt() ??
+                0;
+
+        wins =
+            (value['wins'] as num?)
+                    ?.toInt() ??
+                0;
+
+        losses =
+            (value['losses'] as num?)
+                    ?.toInt() ??
+                0;
+      });
+    },
+  );
+}
+
 
   Future<void> loadProfile() async {
     // Local profile data

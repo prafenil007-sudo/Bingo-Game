@@ -10,7 +10,7 @@ import '../../services/room_service.dart';
 
 import '../../widgets/mode_button.dart';
 
-import 'multiplayer_game_page.dart';
+import 'board_setup_page.dart';
 
 class WaitingRoomPage
     extends StatefulWidget {
@@ -42,9 +42,9 @@ class _WaitingRoomPageState
     });
 
     try {
-      await RoomService.startGame(
-        widget.session,
-      );
+    await RoomService.startBoardSetup(
+      widget.session,
+    );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -70,7 +70,7 @@ class _WaitingRoomPageState
     }
   }
 
-  void openGame() {
+  void openBoardSetup() {
     if (navigating) {
       return;
     }
@@ -88,8 +88,11 @@ class _WaitingRoomPageState
           context,
           MaterialPageRoute(
             builder: (_) =>
-                MultiplayerGamePage(
-              session: widget.session,
+                BoardSetupPage(
+              session:
+                  widget.session,
+              size:
+                  widget.session.size,
             ),
           ),
         );
@@ -164,8 +167,8 @@ class _WaitingRoomPageState
           // Important:
           // both phones receive Firebase
           // status change.
-          if (status == 'playing') {
-            openGame();
+          if (status == 'setup') {
+            openBoardSetup();
           }
 
           return Padding(
