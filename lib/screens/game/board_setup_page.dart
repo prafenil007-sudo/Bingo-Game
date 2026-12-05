@@ -75,27 +75,37 @@ bool navigating = false;
     listenToRoom();
   }
 
-  void listenToRoom() {
-  final roomRef =
-      FirebaseDatabase.instance.ref(
-    'rooms/${widget.session.roomCode}',
-  );
 
-  roomSubscription =
-      roomRef.onValue.listen(
+void listenToRoom() {
+  FirebaseDatabase.instance
+      .ref('rooms/${widget.session.roomCode}')
+      .onValue
+      .listen(
     (event) {
-      final room =
-          toMap(event.snapshot.value);
+      final data = event.snapshot.value as Map?;
 
-      final status =
-          room['status']?.toString();
+      if (data == null) {
+        debugPrint('ROOM DATA IS NULL');
+        return;
+      }
+
+      final status = data['status'];
+      debugPrint('BOARD SETUP LISTENER: status = $status');
 
       if (status == 'playing') {
-        openGame();
+        debugPrint('GAME STARTED — OPENING GAME PAGE');
+
+        if (!navigating && mounted) {
+          openGame();
+        }
       }
+    },
+    onError: (error) {
+      debugPrint('FIREBASE LISTENER ERROR: $error');
     },
   );
 }
+
 
     @override
   void dispose() {
@@ -104,33 +114,21 @@ bool navigating = false;
     super.dispose();
   }
 
+
 void openGame() {
-  if (navigating || !mounted) {
-    return;
-  }
+  if (navigating || !mounted) return;
 
   navigating = true;
 
-  WidgetsBinding.instance
-      .addPostFrameCallback(
-    (_) {
-      if (!mounted) {
-        return;
-      }
-
-      Navigator.of(context)
-          .pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (_) =>
-              MultiplayerGamePage(
-            session: widget.session,
-          ),
-        ),
-        (route) => route.isFirst,
-      );
-    },
+  Navigator.of(context).pushReplacement(
+    MaterialPageRoute(
+      builder: (_) => MultiplayerGamePage(
+        session: widget.session,
+      ),
+    ),
   );
 }
+
 
   // =========================
   // RANDOM BOARD
